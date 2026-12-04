@@ -22,7 +22,7 @@ concurrency:
 jobs:
   refresh:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     env:
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
     steps:
@@ -31,6 +31,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements-dev.txt
+      - run: sudo apt-get install -y poppler-utils
       - run: python -m pytest -q tests
       - name: Refresh
         run: |
@@ -43,6 +44,14 @@ jobs:
       # summaries.parquet (usually 0 or 1 page), match against the decisions table just written, upload if new.
       - name: Refresh weekly summaries
         run: python src/summaries_refresh.py
+
+      # Decision text: fetch the PDF of each decision issued in the last 60 days that has no text row yet (or whose
+      # last try failed), read it with pdftotext, delete it, upload text.parquet. One request a second, at most 400
+      # a run. The documents are under apps.nlrb.gov/link/, which robots.txt disallows, so this step only runs when
+      # the repository variable DECISION_TEXT_ENABLED is 1 (Settings > Variables); that is the owner's decision.
+      - name: Refresh decision text
+        if: ${{ vars.DECISION_TEXT_ENABLED == '1' }}
+        run: python src/text_refresh.py --ignore-robots
 
       # Downloadable SQLite: download what is now on Hugging Face, stop if its columns no longer match
       # docs/tables.toml, build one SQLite file and attach it to the GitHub release `latest-data`. The release
@@ -62,6 +71,14 @@ jobs:
           echo "$built"
           gh release delete latest-data --cleanup-tag --yes 2>/dev/null || true
           gh release create latest-data nlrb-decisions.sqlite --title "Latest data (SQLite)" --notes "SQLite copy of https://huggingface.co/datasets/abigailhaddad/nlrb-decisions at commit $sha, built $(date -u +%Y-%m-%d) by the refresh workflow. One table per parquet file; columns are described in docs/data_dictionary.md. ${built#wrote }"
+
+      # Health check, after the SQLite step so a failure does not block that release: fails the run (and so emails the owner) if the published data is incomplete:
+      # a new decision without text, blank key fields, no new decision or weekly summary for too long.
+      - name: Health check
+        if: ${{ !cancelled() }}
+        env:
+          DECISION_TEXT_ENABLED: ${{ vars.DECISION_TEXT_ENABLED }}
+        run: python src/health_check.py
 
       # GitHub disables scheduled workflows in a public repo after 60 days with no commits.
       - name: Keepalive commit
