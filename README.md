@@ -50,7 +50,7 @@ If more than 300 entries were added to one listing between runs, some would be p
 
 ## Decision text
 
-`text.parquet` (not yet published): one row per decision, `record_id, text, text_chars, text_status, fetched_at`. Each decision's PDF is fetched from `document_url`, read with `pdftotext` in reading order (no `-layout`, which interleaves two-column pages line by line), and deleted at once. No OCR. `text_status` is `ok`, `no text layer`, `no document_url`, `fetch failed: HTTP <code>`, `fetch failed: <error>` or `extract failed: <error>`; every failure is a row, none is skipped. Footnotes come out wherever pdftotext meets them, which can be in the middle of a sentence that runs across a column or page break.
+`text.parquet`: one row per decision, `record_id, text, text_chars, text_status, fetched_at`. Each decision's PDF is fetched from `document_url`, read with `pdftotext` in reading order (no `-layout`, which interleaves two-column pages line by line), and deleted at once. No OCR. `text_status` is `ok`, `no text layer`, `no document_url`, `fetch failed: HTTP <code>`, `fetch failed: <error>`, `extract failed: <error>` or `not public` (NLRB answered with its "You do not have permission to view this document" page; not retried); every failure is a row, none is skipped. Footnotes come out wherever pdftotext meets them, which can be in the middle of a sentence that runs across a column or page break.
 
 **robots.txt.** `apps.nlrb.gov/robots.txt` disallows `/link/*`. The code refuses to fetch unless you pass `--ignore-robots`, and the daily workflow step runs only if the repository variable `DECISION_TEXT_ENABLED` is `1`. Setting that is a decision to fetch what robots.txt asks crawlers not to.
 
@@ -58,11 +58,15 @@ If more than 300 entries were added to one listing between runs, some would be p
     python src/text_backfill.py run --ignore-robots         # newest first, resumable, 1 request/s, chunks in out/text_chunks/
     python src/text_backfill.py status
     python src/text_backfill.py merge                       # chunks -> out/text.parquet, then upload it by hand
+    python src/text_backfill.py publish                     # chunks merged into the published text.parquet and uploaded
+    python src/text_backfill.py ci --minutes 320 --publish-every 60 --ignore-robots   # what the backfill workflow runs
     python src/text_refresh.py --dry-run --ignore-robots    # what the daily step does: last 60 days, at most 400 a run
+
+The backlog is fetched by `.github/workflows/text-backfill.yml`, every 6 hours while `DECISION_TEXT_ENABLED` is `1`: up to 5 h 20 min of fetching per run, uploading every hour, each upload merged into a fresh download of `text.parquet` so the daily step's rows are kept. A failed try never replaces a row that has text. Once nothing is left, a run takes about a minute.
 
 ## Health check
 
-`src/health_check.py` runs last in the daily workflow and fails the run if: a decision from the last 60 days has no text row or fewer than 95% of them are `ok`; a key field (`case_name`, `case_number`, `issuance_date`, `document_url`, and `citation` on Board rows) is blank on those rows; the newest decision is over 10 days old; or the newest weekly summary is over 21 days old. It prints a table and writes it to the job summary. The text check shows `NOT ENABLED` while `DECISION_TEXT_ENABLED` is not `1`.
+`src/health_check.py` runs last in the daily workflow and fails the run if: a decision from the last 60 days has no text row or fewer than 95% of them are `ok` (rows marked `not public` are left out of that share); a key field (`case_name`, `case_number`, `issuance_date`, `document_url`, and `citation` on Board rows) is blank on those rows; the newest decision is over 10 days old; or the newest weekly summary is over 21 days old. It prints a table and writes it to the job summary. The text check shows `NOT ENABLED` while `DECISION_TEXT_ENABLED` is not `1`.
 
 ## Data dictionary
 

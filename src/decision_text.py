@@ -11,6 +11,8 @@ text_status is one of
     no document_url               the listing row has no link to a document
     fetch failed: HTTP <code>     NLRB answered with that status (after retries for 429 and 5xx)
     fetch failed: <error>         a network error, or an answer that is not a PDF
+    not public                    NLRB answered with its "You do not have permission to view this document" page;
+                                  not retried (the other not-a-PDF answers are, and usually succeed the next time)
     extract failed: <error>       pdftotext could not read the file
 
 Text is read in reading order (no -layout). NLRB decisions are two-column, and -layout interleaves the
@@ -34,6 +36,7 @@ PDFTOTEXT = os.environ.get("PDFTOTEXT") or ("/opt/homebrew/bin/pdftotext" if os.
 COLS = ["record_id", "text", "text_chars", "text_status", "fetched_at"]
 MIN_CHARS_PER_PAGE = 25  # fewer non-space characters per page than this on average: no text layer
 MAX_BYTES = 200 * 1024 * 1024
+NOT_PUBLIC_MARK = b"do not have permission to view this document"
 _last = [0.0]
 _robots = {}
 
@@ -133,6 +136,9 @@ def download(url, dest, session=None, tries=3):
                             return "fetch failed: over 200 MB"
                         f.write(chunk)
                 if not first.startswith(b"%PDF"):
+                    with open(dest, "rb") as f:
+                        if NOT_PUBLIC_MARK in f.read(200_000):
+                            return "not public"
                     return f"fetch failed: not a PDF (content-type {r.headers.get('Content-Type', '?')[:40]})"
                 return None
         except requests.RequestException as e:
@@ -165,6 +171,13 @@ def merge(old, new):
     """New rows replace old ones by record_id; rows only in old are kept."""
     kept = old[~old["record_id"].isin(set(new["record_id"]))]
     return pd.concat([kept, new], ignore_index=True)[COLS].sort_values("record_id").reset_index(drop=True)
+
+
+def merge_keep_done(old, new):
+    """merge(), except a failed try never replaces a row that already has text (or a final status)."""
+    final = set(old.loc[~old["text_status"].map(is_failure), "record_id"]) if len(old) else set()
+    drop = new["record_id"].isin(final) & new["text_status"].map(is_failure)
+    return merge(old, new[~drop])
 
 
 def is_failure(status):
