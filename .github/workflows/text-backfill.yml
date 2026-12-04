@@ -1,0 +1,40 @@
+name: Backfill decision text
+
+# Every 6 hours: fetch the text of decisions that have none yet in text.parquet (and retry failed tries), newest
+# first, one request a second, for at most 5 h 20 min, uploading to Hugging Face every hour and at the end
+# (src/text_backfill.py ci). A run that finds nothing to fetch ends in about a minute, so this can stay on after
+# the backlog is done and picks up anything the daily refresh's 60-day window misses. Each upload merges into a
+# fresh download of text.parquet, so rows the daily refresh adds meanwhile are kept, and a failed try never
+# replaces a row that has text. Like the daily text step, it runs only when the repository variable
+# DECISION_TEXT_ENABLED is 1 (robots.txt disallows the documents; that is the owner's decision, see README.md).
+# A failed run (including NLRB answering 403/429 repeatedly) emails the owner.
+
+on:
+  schedule:
+    - cron: "5 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: text-backfill
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    if: ${{ vars.DECISION_TEXT_ENABLED == '1' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+      - run: sudo apt-get install -y poppler-utils
+      - run: python -m pytest -q tests
+      - name: Fetch and publish
+        run: python src/text_backfill.py ci --minutes 320 --publish-every 60 --ignore-robots

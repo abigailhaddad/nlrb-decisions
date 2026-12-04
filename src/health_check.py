@@ -8,6 +8,7 @@ published data looks incomplete.
 text_refresh.py works on), not only the ones added in this one run, so a gap that persists keeps failing the
 run until it is fixed. Checks:
   1. every new decision has a text row, and the share of those rows with text_status ok is at least MIN_OK_SHARE
+     (rows marked "not public", which NLRB withholds, are left out of that share)
   2. new rows have case_name, case_number, issuance_date, document_url (and citation, for the Board listing)
   3. the newest decision is not older than STALE_DECISION_DAYS
   4. the newest week_posted in summaries.parquet is not older than STALE_SUMMARY_DAYS
@@ -50,13 +51,14 @@ def run_checks(dec, text, summ, today=None, text_enabled=True):
         t = new[["record_id"]].merge(text[["record_id", "text_status"]], on="record_id", how="left")
         missing = t[t["text_status"].isna()]
         have = t.dropna(subset=["text_status"])
-        ok_share = (have["text_status"] == "ok").mean() if len(have) else 0.0
+        public = have[have["text_status"] != "not public"]  # NLRB withholds these; no text to get
+        ok_share = (public["text_status"] == "ok").mean() if len(public) else 1.0
         bad = have[have["text_status"] != "ok"]
         listing = "; ".join(f"{r.record_id} ({r.text_status})" for r in pd.concat([
             missing.assign(text_status="no text row"), bad]).head(10).itertuples())
         good = len(missing) == 0 and len(new) > 0 and ok_share >= MIN_OK_SHARE
         out.append(("1 text for new decisions", "PASS" if good else "FAIL",
-                    f"{len(new)} decisions since {since}: {len(missing)} without a text row, ok share {ok_share:.1%} "
+                    f"{len(new)} decisions since {since}: {len(missing)} without a text row, {len(have) - len(public)} not public, ok share of the rest {ok_share:.1%} "
                     f"(minimum {MIN_OK_SHARE:.0%}); first problems: {listing or 'none'}"))
 
     problems = []

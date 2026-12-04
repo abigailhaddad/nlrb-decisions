@@ -80,6 +80,9 @@ def test_failures_are_statuses(tmp_path):
     assert f(Resp(404))["text_status"] == "fetch failed: HTTP 404"
     assert f(Resp(503))["text_status"] == "fetch failed: HTTP 503"
     assert f(Resp(body=b"<html>", ctype="text/html"))["text_status"].startswith("fetch failed: not a PDF")
+    denied = b"<html><body><p>You do not have permission to view this document.</p></body></html>"
+    assert f(Resp(body=denied, ctype="text/html"))["text_status"] == "not public"
+    assert not T.is_failure("not public")  # final: not retried
     import requests
     assert f(requests.ConnectionError("x"))["text_status"] == "fetch failed: ConnectionError"
     assert f(Resp(), url=None)["text_status"] == "no document_url"
@@ -134,8 +137,8 @@ def test_backfill_resumes_and_writes_chunks(tmp_path, monkeypatch):
 def test_backfill_stops_on_repeated_403(tmp_path, monkeypatch):
     monkeypatch.setattr(T, "fetch_text", lambda rid, url, s=None, ign=False: T.row(rid, "", "fetch failed: HTTP 403"))
     d = str(tmp_path / "c")
-    done = B.process(dec(8), d, True)
-    assert done == B.CONSECUTIVE_STOP and len(B.load_chunks(d)) == done
+    done, blocked = B.process(dec(8), d, True)
+    assert blocked and done == B.CONSECUTIVE_STOP and len(B.load_chunks(d)) == done
 
 
 def test_spread_sample_covers_listings():
@@ -194,3 +197,46 @@ def test_health_main_exits_nonzero_and_writes_summary(tmp_path, monkeypatch):
     with pytest.raises(SystemExit) as e:
         H.main([str(tmp_path)])
     assert "HEALTH CHECK FAILED" in str(e.value) and "| 1 text for new decisions | FAIL |" in summ.read_text()
+
+
+def test_merge_keep_done_never_loses_text():
+    old = pd.DataFrame([T.row("a", "x", "ok"), T.row("b", "", "fetch failed: HTTP 500"), T.row("c", "", "not public")])
+    new = pd.DataFrame([T.row("a", "", "fetch failed: HTTP 503"), T.row("b", "y", "ok"), T.row("c", "", "fetch failed: x"),
+                        T.row("d", "", "fetch failed: x")])
+    m = T.merge_keep_done(old, new)
+    assert dict(zip(m["record_id"], m["text_status"])) == {"a": "ok", "b": "ok", "c": "not public", "d": "fetch failed: x"}
+    assert m.loc[m["record_id"] == "a", "text"].iloc[0] == "x"
+
+
+def test_ci_publishes_on_a_clock_and_stops_in_time(tmp_path, monkeypatch):
+    """ci(): newest first, publishes into a FRESH copy each time (keeping rows added meanwhile), stops at the deadline."""
+    monkeypatch.setattr(B, "CHUNKS", str(tmp_path / "chunks"))
+    monkeypatch.setattr(B, "FINAL", str(tmp_path / "text.parquet"))
+    published = {"text.parquet": pd.DataFrame([T.row("board|0", "old", "ok")]), "decisions.parquet": dec(6)}
+    clock = [1000.0]
+    monkeypatch.setattr(B.time, "time", lambda: clock[0])
+    fetched = []
+
+    def fetch(rid, url, s=None, ign=False):
+        clock[0] += 60  # each fetch "takes" a minute
+        fetched.append(rid)
+        if rid == "board|3":  # the daily refresh adds a row while the backfill runs
+            published["text.parquet"] = T.merge(published["text.parquet"], pd.DataFrame([T.row("board|9", "r", "ok")]))
+        return T.row(rid, "t", "ok")
+
+    def upload_reader(name="text.parquet"):
+        return published[name].copy()
+
+    monkeypatch.setattr(T, "fetch_text", fetch)
+    real_publish = B.publish
+
+    def fake_publish(**kw):
+        m = real_publish(**kw)
+        published["text.parquet"] = m
+        return m
+    monkeypatch.setattr(B, "publish", fake_publish)
+    B.ci(minutes=3.5, every_minutes=2, ignore_robots=True, read=upload_reader, upload=False)
+    assert fetched == ["board|5", "board|4", "board|3", "board|2"]  # 4th starts at 3 min, before the 3.5 min deadline
+    final = published["text.parquet"]
+    assert set(final["record_id"]) == {"board|0", "board|9", "board|5", "board|4", "board|3", "board|2"}
+    assert final.loc[final["record_id"] == "board|0", "text"].iloc[0] == "old"
