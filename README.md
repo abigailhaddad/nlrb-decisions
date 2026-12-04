@@ -6,7 +6,7 @@ A table of the decisions on the National Labor Relations Board's three public de
 - [Unpublished Board Decisions](https://www.nlrb.gov/cases-decisions/decisions/unpublished-board-decisions)
 - [Administrative Law Judge Decisions](https://www.nlrb.gov/cases-decisions/decisions/administrative-law-judge-decisions)
 
-One row per listing entry: which listing it is on, citation, case name, case number, issuance date, the link to the decision document, the link to the case page, and for ALJ decisions the JD number, judge and Board outcome. Metadata only. There is no decision text and no list of Board members, because the decision documents live under `apps.nlrb.gov/link/`, which NLRB's robots.txt disallows. The dataset card on Hugging Face has the counts, the as-of date and the caveats.
+One row per listing entry: which listing it is on, citation, case name, case number, issuance date, the link to the decision document, the link to the case page, and for ALJ decisions the JD number, judge and Board outcome. Metadata only on the published dataset so far: no decision text and no list of Board members. The decision documents live under `apps.nlrb.gov/link/`, which NLRB's robots.txt disallows (`Disallow: /link/*`); see Decision text below for the code that fetches them, which stays switched off until the owner decides to turn it on. The dataset card on Hugging Face has the counts, the as-of date and the caveats.
 
 ## Run it
 
@@ -21,6 +21,7 @@ One row per listing entry: which listing it is on, citation, case name, case num
     python src/check.py slipgaps   # look up each missing slip number on the live listing
     python src/card.py 2026-11-15  # the Hugging Face dataset card, numbers read from out/ and checks/
     python src/refresh.py --dry-run
+    python src/health_check.py     # the end-of-refresh completeness check against the published files
 
 The full crawl reads each listing twice, once page by page and once filtered by volume or year, and unions the two by decision document. `out/report.json` says what each pass found and what NLRB's pager says the total should be. The copies in `checks/` are from the first full build, read on 2026-11-15: 77,709 rows (66,645 Board, 5,592 unpublished, 5,472 ALJ), every gap between the passes explained on the dataset card.
 
@@ -46,6 +47,22 @@ The 2026-11-15 run: 11,696 entries from 828 weekly pages (824 with at least one 
 A second step (`src/summaries_refresh.py`) reads the first 2 pages of the weekly-summaries index, fetches any week not yet in `summaries.parquet`, matches every entry again against the decisions table, and uploads if something is new. It never re-fetches a week already in the table, so a later correction NLRB makes to an old week page is not picked up.
 
 If more than 300 entries were added to one listing between runs, some would be past page 3; rerun the full crawl and `build.py` to catch up.
+
+## Decision text
+
+`text.parquet` (not yet published): one row per decision, `record_id, text, text_chars, text_status, fetched_at`. Each decision's PDF is fetched from `document_url`, read with `pdftotext` in reading order (no `-layout`, which interleaves two-column pages line by line), and deleted at once. No OCR. `text_status` is `ok`, `no text layer`, `no document_url`, `fetch failed: HTTP <code>`, `fetch failed: <error>` or `extract failed: <error>`; every failure is a row, none is skipped. Footnotes come out wherever pdftotext meets them, which can be in the middle of a sentence that runs across a column or page break.
+
+**robots.txt.** `apps.nlrb.gov/robots.txt` disallows `/link/*`. The code refuses to fetch unless you pass `--ignore-robots`, and the daily workflow step runs only if the repository variable `DECISION_TEXT_ENABLED` is `1`. Setting that is a decision to fetch what robots.txt asks crawlers not to.
+
+    python src/text_backfill.py sample 30 --ignore-robots   # spread over listings and decades -> out/text_sample.parquet
+    python src/text_backfill.py run --ignore-robots         # newest first, resumable, 1 request/s, chunks in out/text_chunks/
+    python src/text_backfill.py status
+    python src/text_backfill.py merge                       # chunks -> out/text.parquet, then upload it by hand
+    python src/text_refresh.py --dry-run --ignore-robots    # what the daily step does: last 60 days, at most 400 a run
+
+## Health check
+
+`src/health_check.py` runs last in the daily workflow and fails the run if: a decision from the last 60 days has no text row or fewer than 95% of them are `ok`; a key field (`case_name`, `case_number`, `issuance_date`, `document_url`, and `citation` on Board rows) is blank on those rows; the newest decision is over 10 days old; or the newest weekly summary is over 21 days old. It prints a table and writes it to the job summary. The text check shows `NOT ENABLED` while `DECISION_TEXT_ENABLED` is not `1`.
 
 ## Data dictionary
 
