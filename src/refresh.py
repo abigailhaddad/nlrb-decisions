@@ -15,7 +15,7 @@ import pandas as pd
 
 sys.path.insert(0, os.path.dirname(__file__))
 import build, crawl, nlrb
-from hf_retry import hf_retry
+from hf_retry import hf_retry, require_token
 
 REPO = "abigailhaddad/nlrb-decisions"
 FILE = "decisions.parquet"
@@ -71,6 +71,8 @@ def changed_rows(old, new):
 
 def main():
     dry = "--dry-run" in sys.argv
+    if not dry:
+        require_token()
     old = hf_retry(pd.read_parquet, f"https://huggingface.co/datasets/{REPO}/resolve/main/{FILE}")
     new = fetch_new()
     added, updated = changed_rows(old, new)

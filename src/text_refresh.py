@@ -17,7 +17,7 @@ import pandas as pd
 
 sys.path.insert(0, os.path.dirname(__file__))
 import decision_text as T
-from hf_retry import hf_retry
+from hf_retry import hf_retry, require_token
 
 REPO = "abigailhaddad/nlrb-decisions"
 FILE = "text.parquet"
@@ -37,6 +37,8 @@ def read_existing(path_or_url):
 
 def main():
     dry = "--dry-run" in sys.argv
+    if not dry:
+        require_token()
     url = f"https://huggingface.co/datasets/{REPO}/resolve/main/"
     dec = hf_retry(pd.read_parquet, "out/decisions.parquet" if os.path.exists("out/decisions.parquet") else url + "decisions.parquet")
     old = read_existing(url + FILE)

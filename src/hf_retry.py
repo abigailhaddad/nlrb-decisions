@@ -4,6 +4,8 @@ huggingface_hub retries its own pre-upload and LFS requests, but not the final c
 pd.read_parquet on a resolve/ URL is not retried at all. Anything else (404, 401, a bad file) is raised at once.
 A retried upload is safe: if the first try landed, Hugging Face skips the second as an empty commit.
 """
+import os
+import sys
 import time
 import urllib.error
 
@@ -29,3 +31,10 @@ def hf_retry(fn, *args, tries=4, wait=5, **kwargs):
             print(f"Hugging Face call failed ({type(e).__name__}: {str(e)[:150]}); retry {i + 1} in {wait * 2 ** i}s",
                   flush=True)
             time.sleep(wait * 2 ** i)
+
+
+def require_token():
+    """On GitHub Actions (a scheduled or dispatched run), an empty HF_TOKEN stops the run with a failure: a run that
+    cannot upload must not end green. Locally an empty token is allowed (the scripts then skip the upload)."""
+    if os.environ.get("GITHUB_ACTIONS") == "true" and not os.environ.get("HF_TOKEN"):
+        sys.exit("STOP: the HF_TOKEN secret is empty, so this run cannot upload. Add it under Settings > Secrets and variables > Actions.")

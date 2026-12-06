@@ -15,7 +15,7 @@ import pandas as pd
 
 sys.path.insert(0, os.path.dirname(__file__))
 import crawl, summaries as S, summaries_build as B, summaries_crawl as C
-from hf_retry import hf_retry
+from hf_retry import hf_retry, require_token
 
 REPO = "abigailhaddad/nlrb-decisions"
 FILE = "summaries.parquet"
@@ -24,6 +24,8 @@ PAGES = 2  # 20 weeks a page
 
 def main():
     dry = "--dry-run" in sys.argv
+    if not dry:
+        require_token()
     old = hf_retry(pd.read_parquet, f"https://huggingface.co/datasets/{REPO}/resolve/main/{FILE}")
     dec_path = "out/decisions.parquet" if os.path.exists("out/decisions.parquet") else \
         f"https://huggingface.co/datasets/{REPO}/resolve/main/decisions.parquet"
