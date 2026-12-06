@@ -7,7 +7,8 @@ name: Backfill decision text
 # fresh download of text.parquet, so rows the daily refresh adds meanwhile are kept, and a failed try never
 # replaces a row that has text. Like the daily text step, it runs only when the repository variable
 # DECISION_TEXT_ENABLED is 1 (robots.txt disallows the documents; that is the owner's decision, see README.md).
-# A failed run (including NLRB answering 403/429 repeatedly) emails the owner.
+# A failed run (including NLRB answering 403/429 repeatedly) opens or comments on a
+# "Text backfill failed" issue through the notify job at the bottom.
 
 on:
   schedule:
@@ -38,3 +39,15 @@ jobs:
       - run: python -m pytest -q tests
       - name: Fetch and publish
         run: python src/text_backfill.py ci --minutes 320 --publish-every 60 --ignore-robots
+
+  # A separate job so it also fires when the backfill job times out (cancelled), which a failure() step never sees.
+  # When DECISION_TEXT_ENABLED is not 1 the backfill job is skipped and nothing is opened.
+  notify:
+    needs: backfill
+    if: always()
+    uses: abigailhaddad/topic-mail/.github/workflows/notify.yml@15335284bae4b61bf3212f8d4fb349de39259eed
+    permissions:
+      issues: write
+    with:
+      result: ${{ needs.backfill.result }}
+      title: Text backfill failed

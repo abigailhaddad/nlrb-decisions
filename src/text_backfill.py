@@ -139,6 +139,8 @@ def publish(chunk_dir=None, out=None, read=read_published, upload=True):
     print(f"publish: {len(m)} rows ({added:+d}), {len(have)} from this backfill;", T.counts(m), flush=True)
     if not upload:
         return m
+    from hf_retry import require_token
+    require_token()
     if not os.environ.get("HF_TOKEN"):
         print("publish: HF_TOKEN is not set, so nothing was uploaded", flush=True)
         return m
@@ -199,6 +201,9 @@ def _main(cmd, argv, opt, ign):
 
 
 def ci(minutes, every_minutes, ignore_robots, read=read_published, upload=True):
+    if upload:
+        from hf_retry import require_token
+        require_token()
     start = time.time()
     dec = read("decisions.parquet")
     have = T.merge_keep_done(read(), load_chunks(CHUNKS))
