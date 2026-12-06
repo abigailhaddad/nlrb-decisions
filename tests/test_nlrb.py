@@ -90,6 +90,7 @@ def test_refresh_skips_upload_without_token(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(refresh.pd, "read_parquet", lambda url: old)
     monkeypatch.setattr(refresh, "fetch_new", lambda: new)
     monkeypatch.delenv("HF_TOKEN", raising=False)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)  # else require_token() exits, as it should on a real CI run
     monkeypatch.setattr(sys, "argv", ["refresh.py"])
     monkeypatch.chdir(tmp_path)
     refresh.main()
