@@ -42,7 +42,7 @@ The 2026-11-15 run: 11,696 entries from 828 weekly pages (824 with at least one 
 
 `.github/workflows/refresh.yml` runs daily at 11:25 UTC. It reads the first 3 pages (100 rows each) of each listing, merges them into the Hugging Face table by `record_id`, and uploads only if a row was added or changed. Rows are never dropped, so a decision NLRB removes from a listing stays in the table.
 
-**You have to add the repository secret `HF_TOKEN`** (a Hugging Face token with write access to `abigailhaddad/nlrb-decisions`). Until you do, the workflow fetches and checks, then prints that the secret is empty and skips the upload.
+**You have to add the repository secret `HF_TOKEN`** (a Hugging Face token with write access to `abigailhaddad/nlrb-decisions`). Without it the workflow fails at once.
 
 A second step (`src/summaries_refresh.py`) reads the first 2 pages of the weekly-summaries index, fetches any week not yet in `summaries.parquet`, matches every entry again against the decisions table, and uploads if something is new. It never re-fetches a week already in the table, so a later correction NLRB makes to an old week page is not picked up.
 
