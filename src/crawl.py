@@ -19,31 +19,39 @@ PER_PAGE = 100
 _last = [0.0]
 
 
-def get(url, rejected_ok=False):
+# The site's firewall sometimes serves "Request Rejected" to GitHub's runner IPs for a few minutes at a time
+# (a 12-2026 run gave up after ~100 s and the same job passed on a rerun). Wait longer between tries, with
+# growing pauses, so a transient block clears instead of failing the run. Total patience is about 15 minutes.
+ATTEMPTS = 6
+BACKOFF = [30, 60, 120, 180, 240, 0]  # seconds after attempt 1..6; the last has nothing left to wait for
+
+
+def get(url, rejected_ok=False, _sleep=time.sleep):
     wait = PAUSE - (time.time() - _last[0])
     if wait > 0:
-        time.sleep(wait)
-    for attempt in range(3):
+        _sleep(wait)
+    for attempt in range(ATTEMPTS):
+        pause = BACKOFF[attempt]
         _last[0] = time.time()
         try:
             r = requests.get(url, headers={"User-Agent": UA}, timeout=(20, 60))
         except requests.RequestException as e:
             print("retry after", e, flush=True)
-            time.sleep(30)
+            _sleep(pause)
             continue
         if r.status_code == 200 and "<title>Request Rejected</title>" not in r.text:
             return r.text
         if r.status_code == 200 and rejected_ok:
             return None
         if r.status_code == 200:  # the site's firewall page, served with a 200
-            print("retry after a 'Request Rejected' page", url, flush=True)
-            time.sleep(30)
+            print(f"retry in {pause}s after a 'Request Rejected' page (attempt {attempt + 1}/{ATTEMPTS})", url, flush=True)
+            _sleep(pause)
             continue
         if r.status_code in (403, 429):
             sys.exit(f"STOP: {r.status_code} on {url}")
         print("retry after", r.status_code, url, flush=True)
-        time.sleep(30)
-    sys.exit(f"STOP: gave up on {url}")
+        _sleep(pause)
+    sys.exit(f"STOP: gave up on {url} after {ATTEMPTS} attempts")
 
 
 def last_page(page_html):

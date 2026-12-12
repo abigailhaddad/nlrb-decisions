@@ -185,3 +185,39 @@ def test_summary_match():
     assert B.citations_compatible("358 NLRB No. 95", "358 NLRB 1087") and B.citations_compatible("357 NLRB No. 7", "358 NLRB 27")
     assert B.citations_compatible("372 NLRB 64", "372 NLRB No. 64") and not B.citations_compatible("368 NLRB No. 100", "368 NLRB No. 97")
     assert "ambiguous" in es[2]["match_note"] and "no row" in es[3]["match_note"]
+
+
+class _Resp:
+    def __init__(self, text, status=200):
+        self.text, self.status_code = text, status
+
+
+def _patched_get(monkeypatch, responses):
+    calls = iter(responses)
+    monkeypatch.setattr(crawl.requests, "get", lambda *a, **k: next(calls))
+
+
+def test_get_rides_out_a_request_rejected_block(monkeypatch):
+    blocked = _Resp("<html><title>Request Rejected</title></html>")
+    _patched_get(monkeypatch, [blocked] * 4 + [_Resp("<html>ok</html>")])
+    pauses = []
+    assert crawl.get("http://x", _sleep=pauses.append) == "<html>ok</html>"
+    assert [p for p in pauses if p > 2] == [30, 60, 120, 180]
+
+
+def test_get_gives_up_after_all_attempts(monkeypatch):
+    import pytest
+    blocked = _Resp("<title>Request Rejected</title>")
+    _patched_get(monkeypatch, [blocked] * crawl.ATTEMPTS)
+    with pytest.raises(SystemExit) as e:
+        crawl.get("http://x", _sleep=lambda s: None)
+    assert "gave up" in str(e.value)
+
+
+def test_get_stops_at_once_on_403_and_429(monkeypatch):
+    import pytest
+    for code in (403, 429):
+        _patched_get(monkeypatch, [_Resp("", code)])
+        with pytest.raises(SystemExit) as e:
+            crawl.get("http://x", _sleep=lambda s: None)
+        assert str(code) in str(e.value)
